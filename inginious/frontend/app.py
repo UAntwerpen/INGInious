@@ -19,7 +19,7 @@ from inginious.frontend.arch_helper import create_arch, start_asyncio_and_zmq
 from inginious.frontend.plugins import plugin_manager
 from inginious.frontend.submission_manager import WebAppSubmissionManager
 from inginious.frontend.user_manager import UserManager
-from inginious.frontend.i18n import available_languages, gettext
+from inginious.frontend.i18n import available_languages, gettext, pgettext
 from inginious import __version__, DB_VERSION
 from inginious.common.entrypoints import filesystem_from_config_dict
 from inginious.common.filesystems import init_fs_provider
@@ -42,22 +42,26 @@ def _put_configuration_defaults(config):
     :return: the same dict, but with defaults for some unfilled parameters
     """
     session_parameters = config.get('session_parameters', None)
-    if not session_parameters or 'secret_key' not in config['session_parameters']:
+    if not session_parameters or not session_parameters.get('secret_key'):
         print("Please define a secret_key in the session_parameters part of the configuration.", file=sys.stderr)
         print("You can simply add the following (the text between the lines, without the lines) "
               "to your INGInious configuration file. We generated a random key for you.", file=sys.stderr)
         print("-------------", file=sys.stderr)
         print("session_parameters:", file=sys.stderr)
-        print('\ttimeout: 86400  # 24 * 60 * 60, # 24 hours in seconds', file=sys.stderr)
-        print('\tsecure: False # change this to True if you only use https', file=sys.stderr)
-        print('\tsecret_key: "{}"'.format(hexlify(os.urandom(32)).decode('utf-8')), file=sys.stderr)
+        print('    timeout: 86400  # 24 * 60 * 60, # 24 hours in seconds', file=sys.stderr)
+        print('    secure: True # change this to False if you do not use https (disables LTI)', file=sys.stderr)
+        print('    secret_key: "{}"'.format(hexlify(os.urandom(32)).decode('utf-8')), file=sys.stderr)
         print("-------------", file=sys.stderr)
         exit(1)
 
     api_jwt_secret = config.get("api_jwt_secret", None)
-    if api_jwt_secret is None:
+    if not api_jwt_secret:
         print("Please define api_jwt_secret in the configuration.", file=sys.stderr)
-        print("Refer to the documentation for more information.", file=sys.stderr)
+        print("You can simply add the following (the text between the lines, without the lines) "
+              "to your INGInious configuration file. We generated a random secret for you.", file=sys.stderr)
+        print("-------------", file=sys.stderr)
+        print('api_jwt_secret: "{}"'.format(hexlify(os.urandom(32)).decode('utf-8')), file=sys.stderr)
+        print("-------------", file=sys.stderr)
         exit(1)
 
     # Populate a sanitized new dict with upper chars for Flask
@@ -66,7 +70,7 @@ def _put_configuration_defaults(config):
                                               [".c", ".cpp", ".java", ".oz", ".zip", ".tar.gz", ".tar.bz2", ".txt"]),
         "ALLOW_DELETION": config.get("allow_deletion", True),
         "ALLOW_REGISTRATION": config.get("allow_registration", True),
-        "API_JWT_SECRET": config.get("api_jwt_secret", "jwt_secret_key"),
+        "API_JWT_SECRET": api_jwt_secret,
         "BACKEND": config.get("backend", "local"),
         "DEBUG": config.get("web_debug", False),
         "DEBUG_ASYNCIO": config.get('debug_asyncio', False),
@@ -88,10 +92,16 @@ def _put_configuration_defaults(config):
         "SESSION_COOKIE_NAME": session_parameters.get("cookie_name", "inginious_session_id"),
         "SESSION_COOKIE_DOMAIN": session_parameters.get("cookie_domain", None),
         "SESSION_COOKIE_PATH": session_parameters.get("cookie_path", None),
-        "SESSION_COOKIE_SAMESITE": session_parameters.get("samesite", "Lax"),
+        "SESSION_COOKIE_SAMESITE": session_parameters.get("samesite", "None"),
         "SESSION_COOKIE_HTTPONLY": session_parameters.get("httponly", True),
-        "SESSION_COOKIE_SECURE": session_parameters.get("secure", False)
+        "SESSION_COOKIE_SECURE": session_parameters.get("secure", True),
+        # Partitioned cookies must be secure: browsers reject them otherwise
+        "SESSION_COOKIE_PARTITIONED": session_parameters.get("partitioned", session_parameters.get("secure", True))
     }
+
+    if new_config["SESSION_COOKIE_SAMESITE"] != "None" or not new_config["SESSION_COOKIE_SECURE"]:
+        print("Warning: LTI will not work unless session_parameters has samesite: \"None\" and secure: True, "
+              "as the session cookie must be sent from within the LMS iframe (requires https).", file=sys.stderr)
 
     # SMTP config
     smtp_conf = config.get('smtp', None)
@@ -184,20 +194,16 @@ def get_app(config):
     # Add some helpers for the templates
     flask_app.jinja_loader = jinja2.ChoiceLoader([flask_app.jinja_loader, jinja2.PrefixLoader({})])
     flask_app.jinja_env.globals["_"] = gettext
+    flask_app.jinja_env.globals["pgettext"] = pgettext
     flask_app.jinja_env.globals["str"] = str
     flask_app.jinja_env.globals["plugin_manager"] = plugin_manager
     flask_app.jinja_env.globals["pkg_version"] = __version__
     flask_app.jinja_env.globals["user_manager"] = user_manager
+    flask_app.jinja_env.globals["is_lti_request"] = lambda: flask.request.blueprint in ["lti", "lti13"]
 
     @flask_app.context_processor
     def context_processor():
         return dict(plugin_manager.call_hook("template_helper"))
-
-    @flask_app.url_defaults
-    def add_lti_session_id(endpoint, values):
-        if flask.session.is_lti:
-            key = "lti_session_id" if endpoint in ["ltibindpage", "lti1.3bindpage"] else "session_id"
-            values.setdefault(key, flask.session.id)
 
     # Not found page
     def flask_not_found(e):
