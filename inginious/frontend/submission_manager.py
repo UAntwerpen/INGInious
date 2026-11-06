@@ -748,7 +748,8 @@ class WebAppSubmissionManager:
                     # If there files that were uploaded by the student, add them
                     if submission['input'] is not None:
                         for pid, problem in submission.get_input().items():
-                            if isinstance(problem, dict) and "filename" in problem:
+                            # skip optional uploads that were left empty (empty filename)
+                            if isinstance(problem, dict) and problem.get("filename"):
                                 # Get the extension (match extensions with more than one dot too)
                                 DOUBLE_EXTENSIONS = ['.tar.gz', '.tar.bz2', '.tar.bz', '.tar.xz']
                                 ext = ""

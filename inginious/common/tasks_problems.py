@@ -215,6 +215,7 @@ class FileProblem(Problem):
         self._header = content['header'] if "header" in content else ""
         self._max_size = content.get("max_size", None)
         self._allowed_exts = content.get("allowed_exts", None)
+        self._optional = content.get("optional", False)
 
     def input_type(self):
         return dict
@@ -240,9 +241,21 @@ class FileProblem(Problem):
                 problem_content["max_size"] = int(problem_content["max_size"])
             except:
                 del problem_content["max_size"]
+
+        # store the checkbox as a boolean
+        if "optional" in problem_content:
+            problem_content["optional"] = True
         return problem_content
 
     def input_is_consistent(self, task_input, default_allowed_extension, default_max_size):
+        if self._optional:
+            # An optional upload may be left empty: store it as an empty file so that
+            # the grader always receives a {"filename", "value"} dict for this problem.
+            file_input = task_input.get(self.get_id())
+            if not isinstance(file_input, dict) or not file_input.get("filename"):
+                task_input[self.get_id()] = {"filename": "", "value": b""}
+                return True
+
         if not str(self.get_id()) in task_input:
             return False
         try:

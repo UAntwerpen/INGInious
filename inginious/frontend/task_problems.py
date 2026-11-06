@@ -148,7 +148,8 @@ class DisplayableFileProblem(FileProblem, DisplayableProblem):
         """ Show FileBox """
         header = ParsableText(self.gettext(language, self._header), "rst")
         return render_template("tasks/file.html", inputId=self.get_id(), header=header,
-                                      max_size=self._max_size, allowed_exts=self._allowed_exts)
+                                      max_size=self._max_size, allowed_exts=self._allowed_exts,
+                                      optional=self._optional)
 
     @classmethod
     def show_editbox_templates(cls, key, language):

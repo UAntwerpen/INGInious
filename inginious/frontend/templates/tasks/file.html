@@ -13,6 +13,7 @@
         name="{{inputId}}"
         data-max-size="{{max_size}}"
         data-allowed-exts="{{ allowed_exts | tojson | forceescape }}"
+        data-optional="{% if optional %}True{% else %}False{% endif %}"
         /><br/>
 
 <object id="download-input-file-pdf-{{inputId}}" data="" type="application/pdf" style="display:none; width: 100%; min-height: 800px;">
@@ -21,3 +22,4 @@
 
 {{ _("Max file size:") }} {{  max_size | float | filesizeformat(true) }}<br/>
 {{ _("Allowed extensions:") }} {{ ', '.join(allowed_exts) }}
+{% if optional %}<br/><em>{{ _("This upload is optional.") }}</em>{% endif %}

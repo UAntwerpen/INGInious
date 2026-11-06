@@ -221,10 +221,10 @@ function taskFormValid()
     {
         var filename = $(this).val().split(/(\\|\/)/g).pop();
 
-        //file input fields cannot be optional
         if(filename == "")
         {
-            answered_to_all = false;
+            if($(this).attr('data-optional') != "True")
+                answered_to_all = false;
             return;
         }
 
@@ -704,7 +704,8 @@ function load_input_code_single_line(submissionid, key, input)
 
 function load_input_file(submissionid, key, input)
 {
-    if(key in input) {
+    // an optional upload left empty is stored with an empty filename: nothing to download
+    if(key in input && input[key]["filename"]) {
         var url = $('form#task').attr("action") + "?submissionid=" + submissionid + "&questionid=" + key;
         var input_file = $('#download-input-file-' + key);
         input_file.attr('href', url );
