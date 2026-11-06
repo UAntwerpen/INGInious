@@ -31,7 +31,9 @@ jobs:
       contents: read
 
     outputs:
-      core: ${{ steps.filter.outputs.core }}
+      core-backend: ${{ steps.filter.outputs.core-backend }}
+      core-agent_docker: ${{ steps.filter.outputs.core-agent_docker }}
+      core-frontend: ${{ steps.filter.outputs.core-frontend }}
       env-computer-graphics: ${{ steps.filter.outputs.env-computer-graphics }}
       env-inleiding-programmeren: ${{ steps.filter.outputs.env-inleiding-programmeren }}
       env-computer-systemen-architectuur: ${{ steps.filter.outputs.env-computer-systemen-architectuur }}
@@ -62,7 +64,13 @@ jobs:
             fi
           }
 
-          select_image core '^(inginious/|deploy/Containerfile$|pyproject\.toml$)'
+          # Each core image only copies part of the code (see the COPY lines of
+          # deploy/Containerfile). All of them share the "core" stage, which holds
+          # the dependencies, inginious/common and the package version.
+          core='^(deploy/Containerfile|pyproject\.toml|inginious/__init__\.py|inginious/common/)'
+          select_image core-backend "$core|^inginious/(backend|scripts)/"
+          select_image core-agent_docker "$core|^inginious/agent/(__init__\.py$|docker_agent/)|^inginious/scripts/"
+          select_image core-frontend "$core|^inginious/(frontend|client|scripts)/"
           select_image env-computer-graphics '^uantwerpen/containers/computer-graphics/'
           select_image env-inleiding-programmeren '^uantwerpen/containers/inleiding-programmeren/'
           select_image env-computer-systemen-architectuur '^uantwerpen/containers/computer-systemen-architectuur/'
@@ -114,7 +122,7 @@ jobs:
 
       # Build core images (from deploy/Containerfile with multiple targets)
       - name: Build and push core-backend
-        if: needs.changes.outputs.core == 'true'
+        if: needs.changes.outputs.core-backend == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./
@@ -129,7 +137,7 @@ jobs:
             REGISTRY=${{ env.REGISTRY }}
 
       - name: Build and push core-agent_docker
-        if: needs.changes.outputs.core == 'true'
+        if: needs.changes.outputs.core-agent_docker == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./
@@ -148,7 +156,7 @@ jobs:
       # agent-mcq service in docker-compose.yml).
 
       - name: Build and push core-frontend
-        if: needs.changes.outputs.core == 'true'
+        if: needs.changes.outputs.core-frontend == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./
