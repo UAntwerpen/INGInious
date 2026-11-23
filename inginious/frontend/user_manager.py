@@ -22,7 +22,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from mongoengine import Q
 
-from inginious.frontend.models import User, Group, Audience, CourseClass, UserTask, Submission, LaunchData
+from inginious.frontend.models import User, Group, Audience, CourseClass, UserTask, Submission
 
 class AuthInvalidInputException(Exception):
     pass
@@ -195,10 +195,8 @@ class UserManager:
 
         ip = flask.request.remote_addr
 
-        # Forge a new session to prevent session fixation, keeping the pending LTI launches
-        previous_id = session.id
+        # Forge a new session to prevent session fixation
         session.regenerate()
-        LaunchData.objects(session_id=previous_id).update(session_id=session.id)
 
         session.loggedin = True
         session.email = user.email
@@ -416,7 +414,7 @@ class UserManager:
 
             ::
 
-                {"task_tried": 0, "total_tries": 0, "task_succeeded": 0, "grade": 0}
+                {"task_tried": 0, "total_tries": 0, "task_succeeded": 0, "grade": 0, "task_grades": {"task_1": 100.0, "task_2": 0.0, ...}}
         """
         return self.get_course_caches([username], course)[username]
 
@@ -431,7 +429,7 @@ class UserManager:
 
             ::
 
-                {"username": {"task_tried": 0, "total_tries": 0, "task_succeeded": 0, "grade": 0}}
+                {"username": {"task_tried": 0, "total_tries": 0, "task_succeeded": 0, "grade": 0, "task_grades": {"task_1": 100.0, "task_2": 0.0, ...}}}
         """
 
         user_tasks = UserTask.objects(
@@ -441,7 +439,7 @@ class UserManager:
         )
 
         retval = {
-            username: {"task_tried": 0, "total_tries": 0, "task_succeeded": 0, "grade": 0}
+            username: {"task_tried": 0, "total_tries": 0, "task_succeeded": 0, "grade": 0, "task_grades": {}}
             for username in usernames
         }
 
@@ -452,7 +450,10 @@ class UserManager:
                     "task_tried": {"$sum": {"$cond": [{"$ne": ["$tried", 0]}, 1, 0]}},
                     "total_tries": {"$sum": "$tried"},
                     "task_succeeded": {"$sum": {"$cond": ["$succeeded", 1, 0]}},
+                    "task_grades": {"$push": {"k": "$taskid", "v": "$grade"}},
                 }
+        }, {
+            "$addFields": {"task_grades": {"$arrayToObject": "$task_grades"}}
         }])
 
         users_grade = course.get_task_dispenser().get_course_grades(user_tasks, usernames)
@@ -509,6 +510,8 @@ class UserManager:
 
     def user_saw_task(self, username, courseid, taskid):
         """ Set in the database that the user has viewed this task """
+        if not username:
+            return
         UserTask.objects(username=username, courseid=courseid, taskid=taskid).update_one(
             set_on_insert__username=username,
             set_on_insert__courseid=courseid,
@@ -601,6 +604,9 @@ class UserManager:
         if username is None:
             username = session.username
 
+        if not username:
+            return False
+
         if self.has_staff_rights_on_course(course, username):
             return True
 
@@ -612,11 +618,11 @@ class UserManager:
 
         # Check for group
         is_group_task = course.get_task_dispenser().get_group_submission(task.get_id())
-        group = Group.objects(courseid=course.get_id(), students=session.username).first()
+        group = Group.objects(courseid=course.get_id(), students=username).first()
         group_filter = group is not None if 'groups' in checks and is_group_task else True
 
         # Check for tokens
-        students = group["students"] if (group is not None and is_group_task) else [session.username]
+        students = group["students"] if (group is not None and is_group_task) else [username]
         token_filter = True
         submission_limit = course.get_task_dispenser().get_submission_limit(task.get_id())
         if 'tokens' in checks and submission_limit != {"amount": -1, "period": -1}:

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 {# This file is part of INGInious. See the LICENSE and the COPYRIGHTS files for #}
 {#  more information about the licensing of this file. #}
-{% set static_ver = 3 %}
+{% set static_ver = 4 %}
 {% macro show_time(datetime) -%}
     <time datetime="{{datetime.isoformat()}}">{{datetime.isoformat()}}</time>
 {%- endmacro %}
@@ -58,21 +58,6 @@
     <meta name="msapplication-TileColor" content="#00a300">
     <meta name="msapplication-TileImage" content="{{ url_for('static', filename='icons/mstile-144x144.png') }}">
     <meta name="msapplication-config" content="{{ url_for('static', filename='icons/browserconfig.xml') }}">
-
-    {% if config.SENTRY_IO_URL %}
-    <script src="{{ url_for('static', filename='js/libs/sentry-io-bundle.min.js', version='5.4.3') }}" type="text/javascript" charset="utf-8"></script>
-    <script>
-        Sentry.init({ dsn: "{{config.SENTRY_IO_URL}}" });
-        {% if user_manager is defined and session.loggedin %}
-            Sentry.configureScope(function(scope) {
-                scope.setUser({
-                    "username": "{{session.username}}",
-                    "realname": "{{session.realname}}"
-                })
-            });
-        {% endif %}
-    </script>
-    {% endif %}
 
     {% if config.USE_MINIFIED_JS %}
         {% if  _("__is_rtl") == "true"%}

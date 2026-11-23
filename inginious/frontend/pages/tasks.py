@@ -28,8 +28,8 @@ from inginious.frontend.models import UserTask, Group, LaunchData
 
 def _get_lti_launch(lti_version, courseid, taskid, launch_id):
     """ Returns the LTI launch if it is still valid and was issued for this task, None otherwise """
-    if not (launch := LaunchData.objects(session_id=session.id, launch_id=launch_id, lti__version=lti_version,
-                                         lti__valid=True).first()):
+    if not session.loggedin or not (launch := LaunchData.objects(launch_id=launch_id, username=session.username,
+                                                                 lti__version=lti_version).first()):
         return None
 
     same_courseid = launch.lti.task[0] == courseid
@@ -94,6 +94,8 @@ class TaskPage(INGIniousAuthPage):
         userinput = flask.request.args
         if "submissionid" in userinput and "questionid" in userinput:
             # Download a previously submitted file
+            if not username:  # anonymous preview: get_submission would skip the ownership check
+                raise Forbidden()
             submission = self.submission_manager.get_submission(userinput["submissionid"], as_username=username if not is_staff else None)
             if submission is None:
                 raise current_app.notfound(message=_("Submission doesn't exist."))
@@ -124,12 +126,13 @@ class TaskPage(INGIniousAuthPage):
                 time.time() if task.regenerate_input_random() else ""))
             random_input_list = [rand.random() for i in range(task.get_number_input_random())]
 
+            # Anonymous users (course preview) have no UserTask
             user_task = UserTask.objects(courseid=course.get_id(), taskid=task.get_id(), username=username).modify(
                 set__random=random_input_list,
                 new=True
-            )
+            ) if username else None
 
-            submissionid = user_task.submissionid
+            submissionid = user_task.submissionid if user_task else None
             eval_submission = Submission.objects(id=submissionid).first() if submissionid else None
 
             students = [session.username]
@@ -184,6 +187,11 @@ class TaskPage(INGIniousAuthPage):
         task = course.get_task(taskid)
         if not self.user_manager.task_is_visible_by_user(course, task, username, self._is_lti):
             return render_template("task_unavailable.html")
+
+        # Anonymous preview users cannot submit nor access submissions
+        # (get_submission would skip the ownership check)
+        if not username:
+            raise Forbidden()
 
         self.user_manager.user_saw_task(username, courseid, taskid)
 
