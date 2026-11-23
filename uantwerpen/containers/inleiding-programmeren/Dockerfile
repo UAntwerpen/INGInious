@@ -15,8 +15,9 @@ RUN dnf -y install dnf-utils
 RUN dnf -y install dnf-plugins-core && \
     dnf config-manager --set-enabled crb || true
 
-# Install GCC 14 (supports C++20) and valgrind (used by the C++ grader for leak checks)
-RUN dnf -y install gcc gcc-c++ make valgrind
+# Install GCC 14 (supports C++20), valgrind (used by the C++ grader for leak checks)
+# and clang-format (used by the CodeStyle checks)
+RUN dnf -y install gcc gcc-c++ make valgrind clang-tools-extra
 
 # Verify GCC and valgrind
 RUN gcc --version && g++ --version && valgrind --version
@@ -24,13 +25,13 @@ RUN gcc --version && g++ --version && valgrind --version
 # Upgrade pip and install packages for Python
 RUN python3 -m pip install --no-cache-dir --upgrade pip setuptools wheel \
     && python3 -m pip install --no-cache-dir \
-        msgpack pyzmq jinja2 PyYAML timeout-decorator pydevd-pycharm
+        msgpack pyzmq jinja2 PyYAML timeout-decorator pydevd-pycharm ply
 
 # -------------------------
 # Verification
 # -------------------------
 
 RUN set -eux; \
-    gcc --version; g++ --version; valgrind --version; python3 --version; \
-    python3 -c 'import inginious_container_api, msgpack, zmq, jinja2, yaml'
+    gcc --version; g++ --version; valgrind --version; clang-format --version; python3 --version; \
+    python3 -c 'import inginious_container_api, msgpack, zmq, jinja2, yaml, ply'
 
