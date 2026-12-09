@@ -550,7 +550,7 @@ function displayTaskStudentAlertWithProblems(content, type)
     }, 200);
 
     colorizeStaticCode();
-    MathJax.Hub.Queue(["Typeset",MathJax.Hub]);
+    window.MathJax&&MathJax.Hub.Queue(["Typeset",MathJax.Hub]);
 
     task_alert.find("time").each(function () {
         $(this).text(dtf.format(new Date($(this).attr("datetime"))));
