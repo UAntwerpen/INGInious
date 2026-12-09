@@ -8,6 +8,7 @@ import os
 import re
 import logging
 import hashlib
+import secrets
 import flask
 
 from flask import session, request
@@ -21,8 +22,11 @@ from binascii import hexlify
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from mongoengine import Q
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 
 from inginious.frontend.models import User, Group, Audience, CourseClass, UserTask, Submission
+from inginious.common.exceptions import UserDataValidationException
 
 class AuthInvalidInputException(Exception):
     pass
@@ -80,7 +84,13 @@ class AuthMethod(object, metaclass=ABCMeta):
         """
         return ""
 
+tracer = trace.get_tracer(__name__)
+
 class UserManager:
+    MIN_USERNAME_LENGTH = 4
+    MIN_PASSWORD_LENGTH = 6
+    USERNAME_REGEX = r"^[\-_\|~0-9A-Za-z]+$"
+
     def __init__(self, superadmins):
         """
         :type superadmins: list(str)
@@ -106,6 +116,17 @@ class UserManager:
         email = email.split('@')
         return "%s@%s" % (email[0], email[1].lower())
 
+    def validate_username(self, username: str) -> bool:
+        """
+        Validate a username.
+        :param username: The username to validate
+        :return: True if the username is valid, False else
+        """
+        return (
+                len(username) >= self.MIN_USERNAME_LENGTH
+                and re.fullmatch(self.USERNAME_REGEX, username) is not None
+        )
+
     ##############################################
     #      User searching and authentication     #
     ##############################################
@@ -130,6 +151,7 @@ class UserManager:
         """
         return self._auth_methods
 
+    @tracer.start_as_current_span("auth_user")
     def auth_user(self, username, password, do_connect=True):
         """
         Authenticate the user using database password
@@ -138,17 +160,24 @@ class UserManager:
         :param do_connect: indicates if the user must be connected after authentification, True by default
         :return: Returns a User model, or None if the authentication was not successful
         """
+        span = trace.get_current_span()
+
         user = User.objects(username=username, activate__exists=False).first()
 
         if not user or not user.password:
+            span.set_status(Status(StatusCode.ERROR))
+            span.add_event("unknown user")
             return None
 
         method, db_hash = user.password.split("-", 1) if "-" in user.password else ("sha512", user.password)
 
         if self.verify_hash(db_hash, password, method):
+            span.set_attributes({"username": username, "connect": do_connect})
             if do_connect:
                 self.connect_user(user)
             return user
+        span.set_status(Status(StatusCode.ERROR))
+        span.add_event("invalid password")
 
     def verify_hash(cls, db_hash, password, method="sha512"):
         """
@@ -381,26 +410,49 @@ class UserManager:
         if not result:
             return False
         else:
-            Submission.objects(username=username).delete()
+            for submission in Submission.objects(username=username):
+                submission.delete()  # also deletes the GridFS input and archive
             UserTask.objects(username=username).delete()
             user_courses = CourseClass.objects(students=username)
             for elem in user_courses: self.course_unregister_user(elem.id, username)
         return True
 
-    def create_user(self, values):
+    def create_user(self, values, activate=True):
         """
         Create a new user
         :param values: Dictionary of fields
+        :param activate: If True, the user will be created as activated. If False, a activation hash will be generated
+        and stored in the user document.
         :return: An error message if something went wrong else None
         """
-        query = Q(username=values["username"]) | Q(email=values["email"])
-        if User.objects(query).first() is not None:
-            return _("User could not be created.")
+        username = values.get("username")
+        realname = values.get("realname")
+        email = self.sanitize_email(values.get("email"))
+        password = values.get("password")
+        if not self.validate_username(username):
+            raise UserDataValidationException(_("Invalid username format."))
+        if not realname:
+            raise UserDataValidationException(_("Complete name is required."))
+        if email is None:
+            raise UserDataValidationException(_("Invalid email format."))
+        if len(password) < self.MIN_PASSWORD_LENGTH:
+            raise UserDataValidationException(_("Password too short."))
 
-        User(username=values["username"], realname=values["realname"], email=values["email"],
-             password=self.hash_password(values["password"])).save()
+        query = Q(username=username) | Q(email=email)
+        existing_user = User.objects(query).first()
+        if existing_user is not None:
+            if existing_user["username"] == username:
+                raise UserDataValidationException(_("This username is already taken !"))
+            else:
+                raise UserDataValidationException(_("This email address is already in use !"))
 
-        return None
+        user = User(username=username, realname=realname, email=email,
+             password=self.hash_password(password), language=values.get("language", "en"),
+             activate=None if activate else self.hash_password_sha512(str(secrets.randbits(256))),
+             tos_accepted=values.get("tos_accepted", False)
+             ).save()
+
+        return user
 
     ##############################################
     #      User task/course info management      #

@@ -21,15 +21,12 @@ class CourseDangerZonePage(INGIniousAdminPage):
     _logger = logging.getLogger("inginious.webapp.danger_zone")
 
     def wipe_course(self, courseid):
-        for submission in Submission.objects(courseid=courseid):
-            submission.input.delete()
-            submission.archive.delete()
-
         CourseClass.objects(id=courseid).update(students=[])
         Audience.objects(courseid=courseid).delete()
         Group.objects(courseid=courseid).delete()
         UserTask.objects(courseid=courseid).delete()
-        Submission.objects(courseid=courseid).delete()
+        for submission in Submission.objects(courseid=courseid):
+            submission.delete()  # also deletes the GridFS input and archive
 
         self._logger.info("Course %s wiped.", courseid)
 
@@ -47,18 +44,17 @@ class CourseDangerZonePage(INGIniousAdminPage):
         if course.is_archive():
             raise CourseNotArchivable()
 
-        # Copy archive course
-        archive_course_id = courseid + "_archive_" + datetime.now(tz=timezone.utc).strftime("%Y_%m_%d_%H_%M_%S")
-        archive_course_fs = Course(archive_course_id, {"name": archive_course_id}).get_fs()
-        archive_course_fs.copy_to(course_fs.prefix)
-
         # Update archive YAML file
+        archive_date = datetime.now(tz=timezone.utc)
+        archive_course_id = courseid + "_archive_" + archive_date.strftime("%Y_%m_%d_%H_%M_%S")
         archive_course_content = course.get_descriptor()
         archive_course_content["archived"] = True
-        archive_course_content["archive_date"] = datetime.now(tz=timezone.utc).isoformat()
+        archive_course_content["archive_date"] = archive_date.isoformat()
 
-        # Save archived course
-        Course(archive_course_id, archive_course_content).save()
+        # Copy course files and save the archive YAML (overwrites the copied course.yaml)
+        archive_course = Course(archive_course_id, archive_course_content)
+        archive_course.get_fs().copy_to(course_fs.prefix)
+        archive_course.save()
 
         # Update course id in DB
         staff = course.get_staff() if keep_staff else []

@@ -153,13 +153,15 @@ class INGIniousFilesystemProvider(DAVProvider):
     def _get_path_parts(self, path):
         path_parts = path.strip("/").split("/")
 
-        if len(path_parts) < 1:
-            raise RuntimeError("Security exception: tried to access root")
+        if any(part in ("", ".", "..") for part in path_parts):
+            raise DAVError(HTTP_FORBIDDEN, "Invalid path: {}".format(path))
 
         return path_parts
 
-    def _loc_to_file_path(self, path, environ=None):
+    def _loc_to_file_path(self, path, environ):
         course_id = self._get_course_id(path)
+        if course_id != environ["wsgidav.auth.realm"]:
+            raise DAVError(HTTP_FORBIDDEN, "Cross-course access is not allowed")
         try:
             course = Course.get(course_id)
         except:
@@ -169,7 +171,7 @@ class INGIniousFilesystemProvider(DAVProvider):
         path_to_course = os.path.abspath(path_to_course_fs.prefix)
 
         file_path = os.path.abspath(os.path.join(path_to_course, *self._get_inner_path(path)))
-        if not file_path.startswith(path_to_course):
+        if os.path.commonpath([file_path, path_to_course]) != path_to_course:
             raise RuntimeError("Security exception: tried to access file outside course root: {}".format(file_path))
 
         # Convert to unicode
@@ -185,7 +187,7 @@ class INGIniousFilesystemProvider(DAVProvider):
         See DAVProvider.getResourceInst()
         """
         self._count_get_resource_inst += 1
-        fp = self._loc_to_file_path(path)
+        fp = self._loc_to_file_path(path, environ)
         if not os.path.exists(fp):
             return None
 
